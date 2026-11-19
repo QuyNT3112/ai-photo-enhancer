@@ -54,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Comparison Elements
     const comparisonStage = document.getElementById('comparisonStage');
     const sliderWrapper = document.getElementById('sliderWrapper');
+    const sliderBox = document.getElementById('sliderBox');
     const sideWrapper = document.getElementById('sideWrapper');
     const imgEnhanced = document.getElementById('imgEnhanced');
     const imgOriginal = document.getElementById('imgOriginal');
@@ -715,14 +716,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // Slider Dragging Logic
     function setSliderPosition(percentage) {
         sliderPos = Math.max(0, Math.min(100, percentage));
-        sliderClip.style.width = `${sliderPos}%`;
+        if (sliderBox) {
+            sliderBox.style.setProperty('--slider-pos', `${sliderPos}%`);
+        }
+        sliderClip.style.clipPath = `inset(0 ${100 - sliderPos}% 0 0)`;
         sliderHandle.style.left = `${sliderPos}%`;
     }
 
     function onSliderMove(e) {
         if (!isDraggingSlider) return;
-        const rect = sliderWrapper.getBoundingClientRect();
+        const rect = (sliderBox || sliderWrapper).getBoundingClientRect();
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        if (clientX === undefined) return;
         const offsetX = clientX - rect.left;
         const percentage = (offsetX / rect.width) * 100;
         setSliderPosition(percentage);
@@ -786,15 +791,15 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (mode === 'enhanced') {
             sliderWrapper.classList.remove('hidden');
             sideWrapper.classList.add('hidden');
-            sliderClip.classList.add('hidden');
+            sliderClip.classList.remove('hidden');
             sliderHandle.classList.add('hidden');
+            setSliderPosition(0);
         } else if (mode === 'original') {
             sliderWrapper.classList.remove('hidden');
             sideWrapper.classList.add('hidden');
             sliderClip.classList.remove('hidden');
-            sliderClip.style.width = '100%';
             sliderHandle.classList.add('hidden');
-            setTimeout(syncSliderImages, 50);
+            setSliderPosition(100);
         }
     }
 
@@ -1928,12 +1933,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // Result & Slider Elements (for Single View)
     const compressComparisonStage = document.getElementById('compressComparisonStage');
     const compressSliderWrapper = document.getElementById('compressSliderWrapper');
+    const compressSliderBox = document.getElementById('compressSliderBox');
     const compressSliderClip = document.getElementById('compressSliderClip');
     const compressSliderHandle = document.getElementById('compressSliderHandle');
     const compressImgResult = document.getElementById('compressImgResult');
     const compressImgOriginal = document.getElementById('compressImgOriginal');
     const compressTagBefore = document.getElementById('compressTagBefore');
     const compressTagAfter = document.getElementById('compressTagAfter');
+    const chkKeepOriginalResolution = document.getElementById('chkKeepOriginalResolution');
 
     // Stats Bar Elements
     const compressStatOrigSize = document.getElementById('compressStatOrigSize');
@@ -2283,6 +2290,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const formData = new FormData();
                 formData.append('target_mb', targetMb);
                 formData.append('format_choice', selectedFmt);
+                formData.append('keep_original_resolution', chkKeepOriginalResolution ? chkKeepOriginalResolution.checked : true);
 
                 if (selectedCompressFiles.length > 0) {
                     selectedCompressFiles.forEach(file => {
@@ -2431,6 +2439,9 @@ document.addEventListener('DOMContentLoaded', () => {
             : `${item.final_w}x${item.final_h} (${Math.round((item.final_w / item.orig_w) * 100)}%) · Q=${item.quality_used}`;
         compressStatDuration.textContent = isOrigDims ? `⚡ 100% Kích Thước Gốc` : `⚡ Sắc Nét Tối Ưu`;
 
+        compressImgResult.onload = () => {
+            setCompressSliderPos(50);
+        };
         setCompressSliderPos(50);
         compressResultContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -2479,14 +2490,17 @@ document.addEventListener('DOMContentLoaded', () => {
     // Slider Dragging for Compressor Single View
     function setCompressSliderPos(percentage) {
         percentage = Math.max(0, Math.min(100, percentage));
-        compressSliderClip.style.width = `${percentage}%`;
+        if (compressSliderBox) {
+            compressSliderBox.style.setProperty('--slider-pos', `${percentage}%`);
+        }
+        compressSliderClip.style.clipPath = `inset(0 ${100 - percentage}% 0 0)`;
         compressSliderHandle.style.left = `${percentage}%`;
     }
 
     if (compressSliderWrapper) {
         const onDragMove = (e) => {
             if (!isCompressDragging) return;
-            const rect = compressSliderWrapper.getBoundingClientRect();
+            const rect = (compressSliderBox || compressSliderWrapper).getBoundingClientRect();
             const clientX = e.clientX || (e.touches && e.touches[0].clientX);
             if (clientX === undefined) return;
             const offsetX = clientX - rect.left;
@@ -2516,8 +2530,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         compressSliderWrapper.addEventListener('click', (e) => {
             if (e.target === compressSliderHandle || compressSliderHandle.contains(e.target)) return;
-            const rect = compressSliderWrapper.getBoundingClientRect();
-            const pct = ((e.clientX - rect.left) / rect.width) * 100;
+            const rect = (compressSliderBox || compressSliderWrapper).getBoundingClientRect();
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            if (clientX === undefined) return;
+            const pct = ((clientX - rect.left) / rect.width) * 100;
             setCompressSliderPos(pct);
         });
     }
@@ -2532,7 +2548,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (mode === 'slider') {
                 compressSliderClip.style.display = 'block';
                 compressSliderHandle.style.display = 'flex';
-                setCompressSliderPos(50);
+                compressImgResult.onload = () => {
+            setCompressSliderPos(50);
+        };
+        setCompressSliderPos(50);
             } else if (mode === 'compressed') {
                 compressSliderClip.style.display = 'block';
                 compressSliderHandle.style.display = 'none';

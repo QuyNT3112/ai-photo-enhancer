@@ -187,51 +187,47 @@ class ImageCompressor:
 
     def _compress_png(self, img, target_bytes, is_truly_transparent, keep_original_resolution=True):
         """
-        High-fidelity PNG compression that accurately reaches target MB:
-        1. Test standard lossless PNG at full resolution (100% dimensions).
+        High-fidelity PNG compression guaranteeing preservation of original dimensions (Width x Height).
+        1. Test standard lossless PNG at full 100% resolution.
         2. If lossless exceeds target:
-           - Candidate A: Truecolor (RGB/RGBA) with Lanczos scaling binary search (0.10..1.00).
-             Achieves 99%+ accuracy to target_bytes with 16.7 million true colors and zero banding!
-           - Candidate B: Palette quantization at 100% original dimensions (256 down to 16 colors).
-           - Selection: Compare Candidate A and Candidate B.
-             If Truecolor candidate scale is >= 0.50 and reaches closer to target_bytes than palette,
-             or if target >= 0.5 MB where palette caps at ~0.5 MB, Truecolor is selected for pristine visual quality.
-             If palette preserves 100% dimensions and is closer to target, palette is selected.
-        3. Guarantee <= target_bytes under all mathematical conditions.
+           - Try palette quantization at 100% original dimensions (256 down to 16 colors).
+             Tests high-quality Floyd-Steinberg dithering first, then clean palette.
+           - When keep_original_resolution is True, if any palette fits <= target_bytes at 100% resolution,
+             it is strictly returned to keep original Width x Height intact.
+        3. Only if even 16 colors at 100% resolution exceeds target_bytes (or keep_original_resolution is False):
+           - Adaptive fallback downscaling is performed as an absolute last resort to meet <= target_bytes.
         """
         orig_w, orig_h = img.size
 
-        # 1. Test standard lossless PNG at full resolution
+        # 1. Test standard lossless PNG at 100% full original resolution
         buf = io.BytesIO()
         img.save(buf, format='PNG', optimize=True)
         full_data = buf.getvalue()
         if len(full_data) <= target_bytes:
             return full_data, 100, orig_w, orig_h
 
-        # Candidate A: Truecolor (RGB / RGBA) with Lanczos scaling
-        low_scale, high_scale = 0.10, 1.00
-        best_tc = None
-        best_tc_dims = (orig_w, orig_h)
-        for _ in range(8):
-            mid_scale = (low_scale + high_scale) / 2.0
-            w = max(16, int(orig_w * mid_scale))
-            h = max(16, int(orig_h * mid_scale))
-            r = img.resize((w, h), Image.Resampling.LANCZOS)
-            b_tc = io.BytesIO()
-            r.save(b_tc, format='PNG', optimize=True)
-            d_tc = b_tc.getvalue()
-            if len(d_tc) <= target_bytes:
-                best_tc = d_tc
-                best_tc_dims = (w, h)
-                low_scale = mid_scale
-            else:
-                high_scale = mid_scale
-
-        # Candidate B: Palette quantization at full original resolution (100% dimensions)
+        # 2. Palette quantization at 100% original resolution (preserves orig_w x orig_h)
         method = Image.Quantize.FASTOCTREE if (img.mode in ('RGBA', 'LA') or is_truly_transparent) else Image.Quantize.MEDIANCUT
         best_pal = None
         best_pal_q = 80
+
+        # Try color levels from 256 down to 16
         for colors in [256, 224, 192, 160, 128, 96, 64, 48, 32, 16]:
+            # First attempt with dithering for smooth photographic gradients (RGB only)
+            if method != Image.Quantize.FASTOCTREE:
+                try:
+                    q_dither = img.quantize(colors=colors, method=method, dither=Image.Dither.FLOYDSTEINBERG)
+                    b_dither = io.BytesIO()
+                    q_dither.save(b_dither, format='PNG', optimize=True)
+                    d_dither = b_dither.getvalue()
+                    if len(d_dither) <= target_bytes:
+                        best_pal = d_dither
+                        best_pal_q = int(85 + (colors / 256.0) * 14)
+                        break
+                except Exception:
+                    pass
+
+            # Second attempt without dithering / FASTOCTREE for RGBA
             try:
                 q_img = img.quantize(colors=colors, method=method)
                 b_pal = io.BytesIO()
@@ -254,18 +250,40 @@ class ImageCompressor:
                 except Exception:
                     continue
 
-        # Choose the optimal candidate:
-        tc_scale = best_tc_dims[0] / float(orig_w) if best_tc else 0
-        if best_tc is not None and (
-            best_pal is None
-            or (tc_scale >= 0.50 and len(best_tc) >= len(best_pal))
-            or len(best_tc) > len(best_pal) * 1.25
-        ):
-            q_score = int(85 + tc_scale * 15)
-            return best_tc, q_score, best_tc_dims[0], best_tc_dims[1]
-        elif best_pal is not None:
+        # If palette quantization succeeded and keep_original_resolution is True:
+        # STRICTLY return 100% original resolution!
+        if best_pal is not None and keep_original_resolution:
             return best_pal, best_pal_q, orig_w, orig_h
-        elif best_tc is not None:
+
+        # Candidate A: Truecolor Lanczos downscaling (only used if keep_original_resolution is False OR palette failed)
+        low_scale, high_scale = 0.10, 1.00
+        best_tc = None
+        best_tc_dims = (orig_w, orig_h)
+        for _ in range(8):
+            mid_scale = (low_scale + high_scale) / 2.0
+            w = max(16, int(orig_w * mid_scale))
+            h = max(16, int(orig_h * mid_scale))
+            r = img.resize((w, h), Image.Resampling.LANCZOS)
+            b_tc = io.BytesIO()
+            r.save(b_tc, format='PNG', optimize=True)
+            d_tc = b_tc.getvalue()
+            if len(d_tc) <= target_bytes:
+                best_tc = d_tc
+                best_tc_dims = (w, h)
+                low_scale = mid_scale
+            else:
+                high_scale = mid_scale
+
+        if best_pal is not None:
+            # If keep_original_resolution is True, we already returned above.
+            # If False, compare:
+            tc_scale = best_tc_dims[0] / float(orig_w) if best_tc else 0
+            if best_tc is not None and tc_scale >= 0.70 and len(best_tc) >= len(best_pal):
+                q_score = int(85 + tc_scale * 15)
+                return best_tc, q_score, best_tc_dims[0], best_tc_dims[1]
+            return best_pal, best_pal_q, orig_w, orig_h
+
+        if best_tc is not None:
             return best_tc, 80, best_tc_dims[0], best_tc_dims[1]
 
         # Safety fallback: iteratively downscale until <= target_bytes
@@ -282,7 +300,7 @@ class ImageCompressor:
             if len(d_fall) <= target_bytes:
                 return d_fall, 80, curr_w, curr_h
 
-        return best_tc or full_data, 80, best_tc_dims[0], best_tc_dims[1]
+        return full_data, 80, orig_w, orig_h
 
 
     def _compress_jpeg(self, img, target_bytes, keep_original_resolution=True):
@@ -386,29 +404,7 @@ class ImageCompressor:
             else:
                 high = mid - 1
 
-        # If target MB is large (higher than lossy Q=100), check if high-scale Lossless fits closer to target
-        if best_q >= 98 and best_lossy is not None and target_bytes > len(best_lossy) * 1.25:
-            l_scale, h_scale = 0.70, 1.00
-            best_ll_scale = None
-            best_ll_dims = (orig_w, orig_h)
-            for _ in range(6):
-                m_scale = (l_scale + h_scale) / 2.0
-                w = max(32, int(orig_w * m_scale))
-                h = max(32, int(orig_h * m_scale))
-                r = img.resize((w, h), Image.Resampling.LANCZOS)
-                b_cand = io.BytesIO()
-                r.save(b_cand, format='WEBP', lossless=True, quality=100, method=4)
-                d_cand = b_cand.getvalue()
-                if len(d_cand) <= target_bytes:
-                    best_ll_scale = d_cand
-                    best_ll_dims = (w, h)
-                    l_scale = m_scale
-                else:
-                    h_scale = m_scale
-
-            if best_ll_scale is not None and len(best_ll_scale) > len(best_lossy):
-                return best_ll_scale, 100, best_ll_dims[0], best_ll_dims[1]
-
+        # Always return best_lossy at 100% original dimensions when found
         if best_lossy is not None:
             return best_lossy, best_q, orig_w, orig_h
 

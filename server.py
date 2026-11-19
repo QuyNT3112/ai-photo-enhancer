@@ -1100,6 +1100,8 @@ def api_compress():
     try:
         target_mb = float(request.form.get('target_mb', 1.0))
         format_choice = request.form.get('format_choice', 'auto')
+        keep_original_resolution = request.form.get('keep_original_resolution', 'true').lower() in ('true', '1', 'yes')
+        keep_original_resolution = request.form.get('keep_original_resolution', 'true').lower() in ('true', '1', 'yes')
 
         if target_mb < 0.02 or target_mb > 500.0:
             return jsonify({'status': 'error', 'message': 'Mức dung lượng mục tiêu phải nằm trong khoảng từ 0.02 MB đến 500 MB.'}), 400
@@ -1157,7 +1159,8 @@ def api_compress():
             input_path=input_path,
             output_path=output_path,
             target_mb=target_mb,
-            format_choice=format_choice
+            format_choice=format_choice,
+            keep_original_resolution=keep_original_resolution
         )
 
         if stats.get('ext') and not output_filename.endswith(stats['ext']):
@@ -1265,6 +1268,7 @@ def api_batch_compress():
         except Exception:
             target_mb = 1.0
         format_choice = request.form.get('format_choice', 'auto')
+        keep_original_resolution = request.form.get('keep_original_resolution', 'true').lower() in ('true', '1', 'yes')
         
         if target_mb < 0.02 or target_mb > 500.0:
             return jsonify({'status': 'error', 'message': 'Mức dung lượng mục tiêu không hợp lệ (0.02 - 500 MB).'}), 400
@@ -1298,7 +1302,7 @@ def api_batch_compress():
                 base_name = os.path.splitext(safe_src)[0]
                 candidate_name = f"{base_name}{chosen_ext}"
                 save_path = os.path.join(batch_folder, candidate_name)
-                stats = compressor_engine.compress(src_path, save_path, target_mb=target_mb, format_choice=format_choice, keep_original_resolution=True)
+                stats = compressor_engine.compress(src_path, save_path, target_mb=target_mb, format_choice=format_choice, keep_original_resolution=keep_original_resolution)
                 processed_images.append({
                     'filename': candidate_name,
                     'orig_filename': safe_src,
@@ -1326,7 +1330,7 @@ def api_batch_compress():
                     base_name = os.path.splitext(s_name)[0]
                     candidate_name = f"{base_name}{chosen_ext}"
                     save_path = os.path.join(batch_folder, candidate_name)
-                    stats = compressor_engine.compress(src_path, save_path, target_mb=target_mb, format_choice=format_choice, keep_original_resolution=True)
+                    stats = compressor_engine.compress(src_path, save_path, target_mb=target_mb, format_choice=format_choice, keep_original_resolution=keep_original_resolution)
                     processed_images.append({
                         'filename': candidate_name,
                         'orig_filename': s_name,
@@ -1372,7 +1376,7 @@ def api_batch_compress():
                 output_path=save_path,
                 target_mb=target_mb,
                 format_choice=format_choice,
-                keep_original_resolution=True
+                keep_original_resolution=keep_original_resolution
             )
 
             processed_images.append({

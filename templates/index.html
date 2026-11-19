@@ -327,21 +327,23 @@
                     
                     <!-- Mode 1: Split Slider -->
                     <div class="slider-wrapper" id="sliderWrapper">
-                        <img src="" alt="Ảnh sau khi làm nét" id="imgEnhanced" class="comp-img img-enhanced">
-                        
-                        <div class="slider-clip" id="sliderClip">
-                            <img src="" alt="Ảnh gốc" id="imgOriginal" class="comp-img img-original">
-                            <span class="comp-tag tag-before">ẢNH GỐC (BỊ MỜ)</span>
-                        </div>
-                        <span class="comp-tag tag-after">ẢNH ĐÃ LÀM NÉT (AI 4K)</span>
-
-                        <div class="slider-handle" id="sliderHandle">
-                            <div class="handle-line"></div>
-                            <div class="handle-circle">
-                                <i class="fa-solid fa-chevron-left"></i>
-                                <i class="fa-solid fa-chevron-right"></i>
+                        <div class="slider-box" id="sliderBox">
+                            <img src="" alt="Ảnh sau khi làm nét" id="imgEnhanced" class="comp-img img-enhanced">
+                            
+                            <div class="slider-clip" id="sliderClip">
+                                <img src="" alt="Ảnh gốc" id="imgOriginal" class="comp-img img-original">
+                                <span class="comp-tag tag-before">ẢNH GỐC (BỊ MỜ)</span>
                             </div>
-                            <div class="handle-line"></div>
+                            <span class="comp-tag tag-after">ẢNH ĐÃ LÀM NÉT (AI 4K)</span>
+
+                            <div class="slider-handle" id="sliderHandle">
+                                <div class="handle-line"></div>
+                                <div class="handle-circle">
+                                    <i class="fa-solid fa-chevron-left"></i>
+                                    <i class="fa-solid fa-chevron-right"></i>
+                                </div>
+                                <div class="handle-line"></div>
+                            </div>
                         </div>
                     </div>
 
@@ -1113,6 +1115,17 @@
                         </div>
                     </div>
 
+                    <!-- Resolution Lock Toggle Option -->
+                    <div class="compress-res-lock-box" style="margin-top: 14px; padding: 12px 14px; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: 8px;">
+                        <label class="custom-checkbox-row" style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; user-select: none; margin: 0;">
+                            <input type="checkbox" id="chkKeepOriginalResolution" checked style="accent-color: #06b6d4; width: 18px; height: 18px; margin-top: 2px; cursor: pointer;">
+                            <span class="checkbox-label" style="font-size: 13px; color: #f1f5f9;">
+                                <strong style="color: #22d3ee; display: block;"><i class="fa-solid fa-lock"></i> Khóa 100% Kích Thước Gốc (Width x Height)</strong>
+                                <small style="display: block; color: var(--text-muted); font-size: 11px; margin-top: 3px; line-height: 1.4;">Tuyệt đối bảo toàn nguyên vẹn độ phân giải ảnh gốc, chỉ nén dung lượng file (MB) mà không co nhỏ pixel.</small>
+                            </span>
+                        </label>
+                    </div>
+
                     <!-- Quality Protection Badges -->
                     <div class="fidelity-protection-badge">
                         <div class="fidelity-badge-item">
@@ -1196,20 +1209,22 @@
                     <!-- Interactive Comparison Stage -->
                     <div class="comparison-stage" id="compressComparisonStage">
                         <div class="slider-wrapper" id="compressSliderWrapper">
-                            <img src="" alt="Ảnh đã nén" id="compressImgResult" class="comp-img img-enhanced">
-                            <div class="slider-clip" id="compressSliderClip">
-                                <img src="" alt="Ảnh gốc" id="compressImgOriginal" class="comp-img img-original">
-                                <span class="comp-tag tag-before" id="compressTagBefore">ẢNH GỐC</span>
-                            </div>
-                            <span class="comp-tag tag-after" id="compressTagAfter">ẢNH ĐÃ NÉN</span>
-
-                            <div class="slider-handle" id="compressSliderHandle">
-                                <div class="handle-line"></div>
-                                <div class="handle-circle">
-                                    <i class="fa-solid fa-chevron-left"></i>
-                                    <i class="fa-solid fa-chevron-right"></i>
+                            <div class="slider-box" id="compressSliderBox">
+                                <img src="" alt="Ảnh đã nén" id="compressImgResult" class="comp-img img-enhanced">
+                                <div class="slider-clip" id="compressSliderClip">
+                                    <img src="" alt="Ảnh gốc" id="compressImgOriginal" class="comp-img img-original">
+                                    <span class="comp-tag tag-before" id="compressTagBefore">ẢNH GỐC</span>
                                 </div>
-                                <div class="handle-line"></div>
+                                <span class="comp-tag tag-after" id="compressTagAfter">ẢNH ĐÃ NÉN</span>
+
+                                <div class="slider-handle" id="compressSliderHandle">
+                                    <div class="handle-line"></div>
+                                    <div class="handle-circle">
+                                        <i class="fa-solid fa-chevron-left"></i>
+                                        <i class="fa-solid fa-chevron-right"></i>
+                                    </div>
+                                    <div class="handle-line"></div>
+                                </div>
                             </div>
                         </div>
                     </div>
