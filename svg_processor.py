@@ -114,18 +114,18 @@ class SvgProcessor:
         },
         'ultra_vector': {
             'name': 'Vector Chuẩn Siêu Nét (True Vector HD)',
-            'desc': '100% đường cong Bézier chuẩn (<path>), phóng đại nét 2x + tăng nét cạnh & lọc viền alpha giữ nguyên màu sắc sắc sảo.',
+            'desc': '100% đường cong Bézier chuẩn (<path>), phóng đại nét 2x + làm sạch nhiễu phẳng & tăng nét cạnh giúp nhẹ file và sắc sảo.',
             'colormode': 'color',
             'hierarchical': 'stacked',
             'mode': 'spline',
-            'filter_speckle': 2,
+            'filter_speckle': 10,
             'color_precision': 8,
-            'layer_difference': 4,
-            'corner_threshold': 25,
-            'length_threshold': 1.2,
-            'max_iterations': 15,
-            'splice_threshold': 25,
-            'path_precision': 2,
+            'layer_difference': 10,
+            'corner_threshold': 30,
+            'length_threshold': 2.0,
+            'max_iterations': 12,
+            'splice_threshold': 30,
+            'path_precision': 1,
             'preprocess': 'crisp_sharpen'
         }
     }
@@ -263,23 +263,29 @@ class SvgProcessor:
                     rgb = dilated
 
                 if (new_w, new_h) != (orig_w, orig_h):
-                    rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
-                    alpha = cv2.resize(alpha, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+                    rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+                    alpha = cv2.resize(alpha, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
 
                 if enable_ai_line_boost:
-                    # Crisp Unsharp Mask on RGB (no bilateral blur)
-                    gaussian = cv2.GaussianBlur(rgb, (0, 0), 1.2)
-                    rgb = cv2.addWeighted(rgb, 1.55, gaussian, -0.55, 0)
+                    # Smooth flat gradient noise while preserving edges, then crisp-sharpen
+                    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                    clean_bgr = cv2.bilateralFilter(bgr, d=5, sigmaColor=22, sigmaSpace=22)
+                    gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
+                    sharp_bgr = cv2.addWeighted(clean_bgr, 1.45, gaussian, -0.45, 0)
+                    rgb = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
 
                 alpha_clean = np.where(alpha >= 128, 255, 0).astype(np.uint8)
                 Image.fromarray(np.dstack([rgb, alpha_clean])).save(temp_prep_path, 'PNG')
             else:
                 rgb_np = np.array(pil_img.convert('RGB'))
                 if (new_w, new_h) != (orig_w, orig_h):
-                    rgb_np = cv2.resize(rgb_np, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+                    rgb_np = cv2.resize(rgb_np, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
                 if enable_ai_line_boost:
-                    gaussian = cv2.GaussianBlur(rgb_np, (0, 0), 1.2)
-                    rgb_np = cv2.addWeighted(rgb_np, 1.55, gaussian, -0.55, 0)
+                    bgr = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
+                    clean_bgr = cv2.bilateralFilter(bgr, d=5, sigmaColor=22, sigmaSpace=22)
+                    gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
+                    sharp_bgr = cv2.addWeighted(clean_bgr, 1.45, gaussian, -0.45, 0)
+                    rgb_np = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
                 Image.fromarray(rgb_np).save(temp_prep_path, 'PNG')
 
             cfg = self.PRESETS['ultra_vector']
