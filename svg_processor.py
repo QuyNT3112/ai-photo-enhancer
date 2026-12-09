@@ -114,19 +114,19 @@ class SvgProcessor:
         },
         'ultra_vector': {
             'name': 'Vector Chuẩn Siêu Nét (True Vector HD)',
-            'desc': '100% đường cong Bézier chuẩn (<path>), phóng đại nét 2x + làm sạch nhiễu phẳng & tăng nét cạnh giúp nhẹ file và sắc sảo.',
+            'desc': '100% đường cong Bézier chuẩn (<path>), dùng AI RealESRGAN 2x tái tạo nét vẽ sắc sảo + lọc viền alpha chuẩn màu gốc.',
             'colormode': 'color',
             'hierarchical': 'stacked',
             'mode': 'spline',
-            'filter_speckle': 10,
+            'filter_speckle': 8,
             'color_precision': 8,
-            'layer_difference': 10,
-            'corner_threshold': 30,
+            'layer_difference': 5,
+            'corner_threshold': 35,
             'length_threshold': 2.0,
             'max_iterations': 12,
             'splice_threshold': 30,
             'path_precision': 1,
-            'preprocess': 'crisp_sharpen'
+            'preprocess': 'ai_anime_2x'
         }
     }
 
@@ -158,7 +158,13 @@ class SvgProcessor:
     }
 
     def __init__(self):
-        pass
+        self._ai_enhancer = None
+
+    def _get_ai_enhancer(self):
+        if self._ai_enhancer is None:
+            from enhancer import ImageEnhancer
+            self._ai_enhancer = ImageEnhancer()
+        return self._ai_enhancer
 
     @staticmethod
     def ensure_svg_viewbox_and_scaling(svg_xml: str, fallback_w: int = 800, fallback_h: int = 600) -> str:
@@ -242,51 +248,70 @@ class SvgProcessor:
 
         os.makedirs(os.path.dirname(os.path.abspath(output_svg_path)), exist_ok=True)
         temp_prep_path = output_svg_path + ".temp_ultra.png"
+        temp_ai_path = output_svg_path + ".temp_ai2x.png"
 
         try:
-            if has_alpha:
-                rgba_np = np.array(pil_img.convert('RGBA'))
-                rgb = rgba_np[:, :, :3].copy()
-                alpha = rgba_np[:, :, 3]
+            used_ai_upscale = False
+            if enable_ai_line_boost and max_side < 1200:
+                try:
+                    enh = self._get_ai_enhancer()
+                    enh.enhance_image(input_path, temp_ai_path, model_type='anime', outscale=2)
+                    if os.path.exists(temp_ai_path):
+                        ai_img = Image.open(temp_ai_path)
+                        new_w, new_h = ai_img.size
+                        if has_alpha:
+                            arr = np.array(ai_img.convert('RGBA'))
+                            arr[:, :, 3] = np.where(arr[:, :, 3] >= 140, 255, 0).astype(np.uint8)
+                            Image.fromarray(arr).save(temp_prep_path, 'PNG')
+                        else:
+                            ai_img.convert('RGB').save(temp_prep_path, 'PNG')
+                        used_ai_upscale = True
+                except Exception as ai_ex:
+                    logger.warning(f"AI 2x upscale không khả dụng, chuyển sang nội suy OpenCV: {ai_ex}")
 
-                # Dilate edge RGB into fully transparent pixels so Lanczos never bleeds dark/white fringe
-                if np.any(alpha == 0):
-                    kernel = np.ones((3, 3), np.uint8)
-                    dilated = rgb.copy()
-                    cur_mask = (alpha > 0).astype(np.uint8)
-                    for _ in range(4):
-                        dil_rgb = cv2.dilate(dilated, kernel, iterations=1)
-                        dil_m = cv2.dilate(cur_mask, kernel, iterations=1)
-                        fill = (cur_mask == 0) & (dil_m > 0)
-                        dilated[fill] = dil_rgb[fill]
-                        cur_mask = dil_m
-                    rgb = dilated
+            if not used_ai_upscale:
+                if has_alpha:
+                    rgba_np = np.array(pil_img.convert('RGBA'))
+                    rgb = rgba_np[:, :, :3].copy()
+                    alpha = rgba_np[:, :, 3]
 
-                if (new_w, new_h) != (orig_w, orig_h):
-                    rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
-                    alpha = cv2.resize(alpha, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+                    # Dilate edge RGB into fully transparent pixels so resize never bleeds dark/white fringe
+                    if np.any(alpha == 0):
+                        kernel = np.ones((3, 3), np.uint8)
+                        dilated = rgb.copy()
+                        cur_mask = (alpha > 0).astype(np.uint8)
+                        for _ in range(4):
+                            dil_rgb = cv2.dilate(dilated, kernel, iterations=1)
+                            dil_m = cv2.dilate(cur_mask, kernel, iterations=1)
+                            fill = (cur_mask == 0) & (dil_m > 0)
+                            dilated[fill] = dil_rgb[fill]
+                            cur_mask = dil_m
+                        rgb = dilated
 
-                if enable_ai_line_boost:
-                    # Smooth flat gradient noise while preserving edges, then crisp-sharpen
-                    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-                    clean_bgr = cv2.bilateralFilter(bgr, d=5, sigmaColor=22, sigmaSpace=22)
-                    gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
-                    sharp_bgr = cv2.addWeighted(clean_bgr, 1.45, gaussian, -0.45, 0)
-                    rgb = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
+                    if (new_w, new_h) != (orig_w, orig_h):
+                        rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+                        alpha = cv2.resize(alpha, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
 
-                alpha_clean = np.where(alpha >= 128, 255, 0).astype(np.uint8)
-                Image.fromarray(np.dstack([rgb, alpha_clean])).save(temp_prep_path, 'PNG')
-            else:
-                rgb_np = np.array(pil_img.convert('RGB'))
-                if (new_w, new_h) != (orig_w, orig_h):
-                    rgb_np = cv2.resize(rgb_np, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
-                if enable_ai_line_boost:
-                    bgr = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
-                    clean_bgr = cv2.bilateralFilter(bgr, d=5, sigmaColor=22, sigmaSpace=22)
-                    gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
-                    sharp_bgr = cv2.addWeighted(clean_bgr, 1.45, gaussian, -0.45, 0)
-                    rgb_np = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
-                Image.fromarray(rgb_np).save(temp_prep_path, 'PNG')
+                    if enable_ai_line_boost:
+                        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                        clean_bgr = cv2.bilateralFilter(bgr, d=7, sigmaColor=28, sigmaSpace=28)
+                        gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
+                        sharp_bgr = cv2.addWeighted(clean_bgr, 1.25, gaussian, -0.25, 0)
+                        rgb = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
+
+                    alpha_clean = np.where(alpha >= 140, 255, 0).astype(np.uint8)
+                    Image.fromarray(np.dstack([rgb, alpha_clean])).save(temp_prep_path, 'PNG')
+                else:
+                    rgb_np = np.array(pil_img.convert('RGB'))
+                    if (new_w, new_h) != (orig_w, orig_h):
+                        rgb_np = cv2.resize(rgb_np, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+                    if enable_ai_line_boost:
+                        bgr = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
+                        clean_bgr = cv2.bilateralFilter(bgr, d=7, sigmaColor=28, sigmaSpace=28)
+                        gaussian = cv2.GaussianBlur(clean_bgr, (0, 0), 1.0)
+                        sharp_bgr = cv2.addWeighted(clean_bgr, 1.25, gaussian, -0.25, 0)
+                        rgb_np = cv2.cvtColor(sharp_bgr, cv2.COLOR_BGR2RGB)
+                    Image.fromarray(rgb_np).save(temp_prep_path, 'PNG')
 
             cfg = self.PRESETS['ultra_vector']
             vtracer.convert_image_to_svg_py(
@@ -305,11 +330,12 @@ class SvgProcessor:
                 path_precision=int(cfg['path_precision'])
             )
         finally:
-            if os.path.exists(temp_prep_path):
-                try:
-                    os.remove(temp_prep_path)
-                except Exception:
-                    pass
+            for tp in (temp_prep_path, temp_ai_path):
+                if os.path.exists(tp):
+                    try:
+                        os.remove(tp)
+                    except Exception:
+                        pass
 
         if os.path.exists(output_svg_path):
             try:

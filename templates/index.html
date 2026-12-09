@@ -73,6 +73,10 @@
                     <i class="fa-solid fa-bezier-curve"></i> AI Dịch SVG & Vector
                     <span class="badge-tab-new">MỚI</span>
                 </button>
+                <button type="button" class="nav-main-tab" id="tabBtnWarehouse">
+                    <i class="fa-solid fa-database"></i> Kho Dữ Liệu
+                    <span class="badge-tab-new">DW</span>
+                </button>
             </nav>
 
             <div class="nav-status">
@@ -3892,6 +3896,9 @@
                                     </span>
                                 </div>
                                 <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                                    <button type="button" class="btn-tool-outline btn-tool-sm" id="btnToggleBoxSelectMode" title="Bật/Tắt chế độ Quét Vùng: Kéo chuột khoanh vùng để đổi màu hoặc xóa hàng loạt nét bên trong">
+                                        <i class="fa-regular fa-object-group text-cyan"></i> <span id="boxSelectBtnText">Quét Vùng</span>
+                                    </button>
                                     <button type="button" class="btn-tool-outline btn-tool-sm" id="btnToggleEraserMode" title="Bật/Tắt chế độ tẩy xóa nét: Click vào nét nào để xóa ngay nét đó">
                                         <i class="fa-solid fa-eraser text-rose-400"></i> <span id="eraserBtnText">Bút Tẩy Nét</span>
                                     </button>
@@ -3900,6 +3907,7 @@
                                     </button>
                                 </div>
                             </div>
+                            <div id="svgBoxSelectMarquee" class="hidden" style="position: fixed; border: 1.5px dashed #22d3ee; background: rgba(34, 211, 238, 0.16); box-shadow: 0 0 0 1px rgba(2, 6, 23, 0.45); pointer-events: none; z-index: 9999;"></div>
 
                             <!-- Before/After Comparison Container -->
                             <div class="comparison-slider-stage" id="vectorComparisonStage">
@@ -4242,6 +4250,154 @@
             </main>
         </div>
 
+    </div>
+
+    <!-- VIEW 11: UNIFIED DATA WAREHOUSE -->
+    <div id="viewWarehouse" class="app-view hidden">
+        <div class="wh-container">
+            <div class="wh-header-bar">
+                <div>
+                    <h2 class="wh-title"><i class="fa-solid fa-database text-cyan"></i> Kho Dữ Liệu Trung Tâm (Clarity Data Warehouse)</h2>
+                    <p class="wh-subtitle">Lưu trữ phi trùng lặp SHA-256 · Truy vết nguồn gốc (Data Lineage) · Truy xuất & tìm kiếm toàn văn FTS5</p>
+                </div>
+                <div class="wh-header-actions">
+                    <button type="button" class="btn-tool-outline" id="btnWhSync" title="Quét toàn bộ thư mục uploads/ và outputs/ để đồng bộ vào Kho Dữ Liệu">
+                        <i class="fa-solid fa-rotate"></i> Đồng Bộ ETL Dữ Liệu Cũ
+                    </button>
+                    <a href="/api/warehouse/export?format=csv" class="btn-tool-outline" download>
+                        <i class="fa-solid fa-file-csv text-emerald"></i> Xuất CSV
+                    </a>
+                    <a href="/api/warehouse/export?format=json" class="btn-tool-outline" download>
+                        <i class="fa-solid fa-file-code text-violet"></i> Xuất JSON
+                    </a>
+                </div>
+            </div>
+
+            <!-- OLAP KPI Summary -->
+            <div class="wh-kpi-grid">
+                <div class="wh-kpi-card">
+                    <div class="wh-kpi-label">Tổng Tài Nguyên (Assets)</div>
+                    <div class="wh-kpi-val text-cyan" id="whKpiTotalAssets">0</div>
+                    <div class="wh-kpi-sub" id="whKpiSplit">0 Upload · 0 Output</div>
+                </div>
+                <div class="wh-kpi-card">
+                    <div class="wh-kpi-label">Dung Lượng Kho Lưu Trữ</div>
+                    <div class="wh-kpi-val text-violet" id="whKpiStorageMb">0 MB</div>
+                    <div class="wh-kpi-sub" id="whKpiIngests">0 lượt nạp</div>
+                </div>
+                <div class="wh-kpi-card">
+                    <div class="wh-kpi-label">Chống Trùng Lặp (Deduplication)</div>
+                    <div class="wh-kpi-val text-emerald" id="whKpiDedupMb">0 MB</div>
+                    <div class="wh-kpi-sub">Tiết kiệm nhờ SHA-256</div>
+                </div>
+                <div class="wh-kpi-card">
+                    <div class="wh-kpi-label">Tổng Lượt Xử Lý (Fact Jobs)</div>
+                    <div class="wh-kpi-val text-amber" id="whKpiJobs">0</div>
+                    <div class="wh-kpi-sub" id="whKpiAvgDur">TB: 0s / job</div>
+                </div>
+            </div>
+
+            <!-- Search & Facet Filter Toolbar -->
+            <div class="glass-card wh-toolbar">
+                <div class="wh-search-box">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="whSearchInput" placeholder="Tìm theo tên tệp, tag, ghi chú, mã SHA-256 hoặc module...">
+                </div>
+                <select id="whFilterRole" class="form-select-sm">
+                    <option value="">Tất cả loại (Upload &amp; Output)</option>
+                    <option value="upload">Chỉ Ảnh Tải Lên (Upload)</option>
+                    <option value="output">Chỉ Kết Quả (Output)</option>
+                </select>
+                <select id="whFilterExt" class="form-select-sm">
+                    <option value="">Tất cả định dạng</option>
+                    <option value=".png">.PNG</option>
+                    <option value=".jpg">.JPG</option>
+                    <option value=".svg">.SVG</option>
+                    <option value=".webp">.WEBP</option>
+                </select>
+                <select id="whFilterModule" class="form-select-sm">
+                    <option value="">Tất cả Module</option>
+                    <option value="svg_vectorize">AI Dịch SVG &amp; Vector</option>
+                    <option value="enhance">Siêu Làm Nét AI</option>
+                    <option value="rmbg">Xóa Nền AI</option>
+                    <option value="aspect">Đổi Tỷ Lệ</option>
+                    <option value="manual_ingest">Đồng Bộ ETL</option>
+                </select>
+                <select id="whSortBy" class="form-select-sm">
+                    <option value="newest">Mới nhất trước</option>
+                    <option value="largest">Dung lượng lớn nhất</option>
+                    <option value="most_used">Dùng lại nhiều nhất</option>
+                    <option value="oldest">Cũ nhất trước</option>
+                </select>
+                <button type="button" class="btn-tool-outline btn-tool-sm" id="btnWhFavOnly" title="Chỉ hiện mục yêu thích">
+                    <i class="fa-regular fa-star text-amber"></i> Yêu thích
+                </button>
+            </div>
+
+            <!-- Assets Grid -->
+            <div id="whAssetsGrid" class="wh-assets-grid"></div>
+            <div id="whEmptyState" class="empty-state hidden" style="padding: 48px 16px;">
+                <i class="fa-solid fa-box-open" style="font-size: 36px; opacity: 0.4; margin-bottom: 10px;"></i>
+                <p>Chưa có dữ liệu phù hợp trong Kho. Hãy bấm <strong>Đồng Bộ ETL Dữ Liệu Cũ</strong> để nạp toàn bộ ảnh đã tải lên &amp; xử lý!</p>
+            </div>
+
+            <!-- Pagination -->
+            <div class="wh-pagination" id="whPaginationBar">
+                <button type="button" class="btn-tool-outline btn-tool-sm" id="btnWhPrevPage" disabled>← Trang trước</button>
+                <span id="whPageInfo" style="font-size: 12px; color: var(--text-muted);">Trang 1</span>
+                <button type="button" class="btn-tool-outline btn-tool-sm" id="btnWhNextPage" disabled>Trang sau →</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- WAREHOUSE ASSET LINEAGE & METADATA MODAL -->
+    <div class="modal-overlay hidden" id="whDetailModal">
+        <div class="modal-card" style="max-width: 780px; width: 94%;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="whModalTitle" style="margin: 0; font-size: 16px;"><i class="fa-solid fa-diagram-project text-cyan"></i> Chi Tiết &amp; Truy Vết Nguồn Gốc</h3>
+                    <p id="whModalSub" style="margin: 4px 0 0; font-size: 11.5px; color: var(--text-muted); font-family: monospace;"></p>
+                </div>
+                <button type="button" class="btn-close-modal" id="btnCloseWhModal"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body" style="padding: 16px; max-height: 75vh; overflow-y: auto;">
+                <div class="wh-modal-top">
+                    <div class="wh-modal-preview bg-checkerboard">
+                        <img id="whModalPreviewImg" src="" alt="Preview">
+                    </div>
+                    <div class="wh-modal-meta">
+                        <div class="wh-meta-row"><span>Loại:</span><strong id="whMetaRole"></strong></div>
+                        <div class="wh-meta-row"><span>Kích thước:</span><strong id="whMetaDim"></strong></div>
+                        <div class="wh-meta-row"><span>Dung lượng:</span><strong id="whMetaSize"></strong></div>
+                        <div class="wh-meta-row"><span>Số lần nạp:</span><strong id="whMetaIngestCount"></strong></div>
+                        <div class="wh-meta-row"><span>Ngày tạo:</span><strong id="whMetaCreated"></strong></div>
+                        <div style="margin-top: 10px;">
+                            <label style="font-size: 11.5px; color: var(--text-muted);">Tags (cách nhau dấu phẩy):</label>
+                            <input type="text" id="whMetaTagsInput" class="form-control-sm" style="width: 100%; margin-top: 4px;" placeholder="vd: ironman, vector, logo...">
+                        </div>
+                        <div style="margin-top: 8px;">
+                            <label style="font-size: 11.5px; color: var(--text-muted);">Ghi chú:</label>
+                            <textarea id="whMetaNotesInput" rows="2" class="form-control-sm" style="width: 100%; margin-top: 4px;" placeholder="Ghi chú phục vụ truy xuất sau này..."></textarea>
+                        </div>
+                        <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+                            <button type="button" class="btn-tool-outline btn-tool-sm" id="btnWhSaveMeta" style="border-color: #06b6d4; color: #22d3ee;">
+                                <i class="fa-solid fa-floppy-disk"></i> Lưu Metadata
+                            </button>
+                            <a id="btnWhModalDownload" href="#" download class="btn-tool-outline btn-tool-sm">
+                                <i class="fa-solid fa-download"></i> Tải Tệp Gốc
+                            </a>
+                            <button type="button" class="btn-tool-outline btn-tool-sm" id="btnWhModalDelete" style="border-color: rgba(239,68,68,0.5); color: #f87171;">
+                                <i class="fa-solid fa-trash"></i> Xóa khỏi Kho
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div style="margin-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 12px;">
+                    <h4 style="font-size: 13px; margin: 0 0 8px; color: #e2e8f0;"><i class="fa-solid fa-code-branch text-violet"></i> Truy Vết Nguồn Gốc (Data Lineage)</h4>
+                    <div id="whLineageList" class="wh-lineage-list"></div>
+                </div>
+            </div>
+        </div>
     </div>
 
 <!-- Scripts -->

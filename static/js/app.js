@@ -994,6 +994,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tabBtnConverter = document.getElementById('tabBtnConverter');
     const tabBtnCoordinates = document.getElementById('tabBtnCoordinates');
     const tabBtnSvgStudio = document.getElementById('tabBtnSvgStudio');
+    const tabBtnWarehouse = document.getElementById('tabBtnWarehouse');
 
     const viewEnhancer = document.getElementById('viewEnhancer');
     const viewAspect = document.getElementById('viewAspect');
@@ -1005,6 +1006,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const viewConverter = document.getElementById('viewConverter');
     const viewCoordinates = document.getElementById('viewCoordinates');
     const viewSvgStudio = document.getElementById('viewSvgStudio');
+    const viewWarehouse = document.getElementById('viewWarehouse');
 
     function switchAppTab(activeTab) {
         // Tab buttons
@@ -1018,6 +1020,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tabBtnConverter) tabBtnConverter.classList.toggle('active', activeTab === 'converter');
         if (tabBtnCoordinates) tabBtnCoordinates.classList.toggle('active', activeTab === 'coordinates');
         if (tabBtnSvgStudio) tabBtnSvgStudio.classList.toggle('active', activeTab === 'svg');
+        if (tabBtnWarehouse) tabBtnWarehouse.classList.toggle('active', activeTab === 'warehouse');
 
         // Views
         viewEnhancer.classList.toggle('hidden', activeTab !== 'enhancer');
@@ -1035,6 +1038,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
                 if (viewSvgStudio) {
             viewSvgStudio.classList.toggle('hidden', activeTab !== 'svg');
+        }
+        if (viewWarehouse) {
+            viewWarehouse.classList.toggle('hidden', activeTab !== 'warehouse');
+            if (activeTab === 'warehouse' && window.refreshDataWarehouse) {
+                window.refreshDataWarehouse();
+            }
         }
 }
 
@@ -1074,6 +1083,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (tabBtnSvgStudio) {
         tabBtnSvgStudio.addEventListener('click', () => switchAppTab('svg'));
+    }
+    if (tabBtnWarehouse) {
+        tabBtnWarehouse.addEventListener('click', () => switchAppTab('warehouse'));
     }
 
     // ==========================================
@@ -9657,6 +9669,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // State variables for Direct On-Image Region Recolor & Popover
         let activeSelectedPath = null;
+        let activeBoxSelectedPaths = [];
+        let isBoxSelectMode = false;
+        let justFinishedBoxSelect = false;
         const svgDirectColorPopover = document.getElementById('svgDirectColorPopover');
         const popoverRegionTitle = document.getElementById('popoverRegionTitle');
         const popoverPartBadge = document.getElementById('popoverPartBadge');
@@ -9732,44 +9747,57 @@ document.addEventListener('DOMContentLoaded', () => {
                 activeSelectedPath.classList.remove('vector-path-active-target');
                 activeSelectedPath = null;
             }
+            if (activeBoxSelectedPaths.length > 0) {
+                activeBoxSelectedPaths.forEach(el => el.classList.remove('vector-path-active-target'));
+                activeBoxSelectedPaths = [];
+            }
+            if (btnPopoverDeletePath) {
+                btnPopoverDeletePath.innerHTML = '<i class="fa-solid fa-trash-can"></i> Xóa Nét Này (Del)';
+            }
         }
 
         if (btnPopoverClose) {
             btnPopoverClose.addEventListener('click', hideDirectColorPopover);
         }
 
-        // Apply color from popover directly to the selected element
+        // Apply color from popover directly to the selected element (or box-selected batch)
         function applyPopoverColor(newColor) {
-            if (!activeSelectedPath || !newColor) return;
+            const targets = activeBoxSelectedPaths.length > 0
+                ? activeBoxSelectedPaths
+                : (activeSelectedPath ? [activeSelectedPath] : []);
+            if (targets.length === 0 || !newColor) return;
             const hex = newColor.toUpperCase();
 
-            // Save undo
+            // Save undo (single step for single or batch)
             if (currentVectorSvgContent) {
                 paintBucketUndoStack.push(currentVectorSvgContent);
                 if (btnUndoPaintBucket) btnUndoPaintBucket.classList.remove('hidden');
             }
 
-            // Update path intelligently without ruining unfilled shapes (do NOT pour fill into empty strokes)
-            if (currentPopoverTargetMode === 'stroke') {
-                activeSelectedPath.setAttribute('stroke', hex);
-                activeSelectedPath.style.stroke = hex;
-                // CRITICAL: Keep fill strictly as 'none' so it NEVER fills the inside of the stroke!
-                activeSelectedPath.setAttribute('fill', 'none');
-                activeSelectedPath.style.fill = 'none';
-            } else if (currentPopoverTargetMode === 'fill') {
-                activeSelectedPath.setAttribute('fill', hex);
-                activeSelectedPath.style.fill = hex;
-            } else { // 'both'
-                activeSelectedPath.setAttribute('fill', hex);
-                activeSelectedPath.setAttribute('stroke', hex);
-                activeSelectedPath.style.fill = hex;
-                activeSelectedPath.style.stroke = hex;
-            }
+            targets.forEach((el) => {
+                if (currentPopoverTargetMode === 'stroke') {
+                    el.setAttribute('stroke', hex);
+                    el.style.stroke = hex;
+                    el.setAttribute('fill', 'none');
+                    el.style.fill = 'none';
+                } else if (currentPopoverTargetMode === 'fill') {
+                    el.setAttribute('fill', hex);
+                    el.style.fill = hex;
+                } else { // 'both'
+                    el.setAttribute('fill', hex);
+                    el.setAttribute('stroke', hex);
+                    el.style.fill = hex;
+                    el.style.stroke = hex;
+                }
+            });
 
-            const partName = activeSelectedPath.getAttribute('data-part') || (currentPopoverTargetMode === 'stroke' ? 'Nét vẽ' : 'Vùng vector');
+            const firstEl = targets[0];
+            const partName = targets.length > 1
+                ? `${targets.length} nét trong vùng chọn`
+                : (firstEl.getAttribute('data-part') || (currentPopoverTargetMode === 'stroke' ? 'Nét vẽ' : 'Vùng vector'));
 
             // Sync SVG in DOM
-            const container = activeSelectedPath.closest('.vector-rendered-container') || activeSelectedPath.closest('#vectorSingleSvgContainer');
+            const container = firstEl.closest('.vector-rendered-container') || firstEl.closest('#vectorSingleSvgContainer');
             if (container) {
                 const svgEl = container.querySelector('svg');
                 if (svgEl) {
@@ -9853,7 +9881,56 @@ document.addEventListener('DOMContentLoaded', () => {
         const btnPopoverDeletePath = document.getElementById('btnPopoverDeletePath');
         const btnToggleEraserMode = document.getElementById('btnToggleEraserMode');
         const eraserBtnText = document.getElementById('eraserBtnText');
+        const btnToggleBoxSelectMode = document.getElementById('btnToggleBoxSelectMode');
+        const boxSelectBtnText = document.getElementById('boxSelectBtnText');
+        const svgBoxSelectMarquee = document.getElementById('svgBoxSelectMarquee');
         let isEraserMode = false;
+
+        function deleteBoxSelectedElements() {
+            if (activeBoxSelectedPaths.length === 0) return;
+
+            if (currentVectorSvgContent) {
+                paintBucketUndoStack.push(currentVectorSvgContent);
+                if (btnUndoPaintBucket) btnUndoPaintBucket.classList.remove('hidden');
+            }
+
+            const count = activeBoxSelectedPaths.length;
+            const firstEl = activeBoxSelectedPaths[0];
+            const container = firstEl.closest('.vector-rendered-container') || firstEl.closest('#vectorSingleSvgContainer');
+
+            activeBoxSelectedPaths.forEach(el => el.remove());
+            activeBoxSelectedPaths = [];
+            activeSelectedPath = null;
+            hideDirectColorPopover();
+
+            if (container) {
+                const svgEl = container.querySelector('svg');
+                if (svgEl) {
+                    const serializer = new XMLSerializer();
+                    currentVectorSvgContent = serializer.serializeToString(svgEl);
+                    if (lastVectorResult) {
+                        lastVectorResult.svg_content = currentVectorSvgContent;
+                        if (lastVectorResult.stats) {
+                            const remainingPaths = svgEl.querySelectorAll('path').length;
+                            lastVectorResult.stats.path_count = remainingPaths;
+                            if (resPathCount) resPathCount.textContent = remainingPaths.toLocaleString();
+                        }
+                    }
+
+                    const otherContainer = container === vectorSvgContainer ? vectorSingleSvgContainer : vectorSvgContainer;
+                    if (otherContainer) otherContainer.innerHTML = currentVectorSvgContent;
+
+                    if (btnDownloadVectorSvg) {
+                        const blob = new Blob([currentVectorSvgContent], { type: 'image/svg+xml;charset=utf-8' });
+                        btnDownloadVectorSvg.href = URL.createObjectURL(blob);
+                    }
+
+                    renderVectorColorSwatches(lastVectorResult.stats && lastVectorResult.stats.palette);
+                }
+            }
+
+            showToast(`Đã xóa ${count} nét trong vùng chọn! Bấm Ctrl+Z hoặc 'Hoàn Tác' để khôi phục.`, 'info');
+        }
 
         function deleteTargetElement(target) {
             if (!target) return;
@@ -9904,16 +9981,193 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (btnPopoverDeletePath) {
             btnPopoverDeletePath.addEventListener('click', () => {
-                if (activeSelectedPath) {
+                if (activeBoxSelectedPaths.length > 0) {
+                    deleteBoxSelectedElements();
+                } else if (activeSelectedPath) {
                     deleteTargetElement(activeSelectedPath);
                 }
             });
         }
 
+        function setBoxSelectMode(enabled) {
+            isBoxSelectMode = enabled;
+            if (isBoxSelectMode) {
+                if (isEraserMode) {
+                    isEraserMode = false;
+                    if (btnToggleEraserMode) btnToggleEraserMode.classList.remove('btn-eraser-active');
+                    if (eraserBtnText) eraserBtnText.textContent = 'Bút Tẩy Nét';
+                    if (vectorComparisonStage) vectorComparisonStage.classList.remove('eraser-mode-active');
+                    if (vectorSingleStage) vectorSingleStage.classList.remove('eraser-mode-active');
+                }
+                if (btnToggleBoxSelectMode) btnToggleBoxSelectMode.classList.add('btn-box-select-active');
+                if (boxSelectBtnText) boxSelectBtnText.textContent = 'Đang Quét Vùng (Kéo chuột)';
+                if (vectorComparisonStage) vectorComparisonStage.classList.add('box-select-mode-active');
+                if (vectorSingleStage) vectorSingleStage.classList.add('box-select-mode-active');
+                hideDirectColorPopover();
+                showToast('🔲 Chế độ Quét Vùng ĐANG BẬT: Giữ chuột trái và kéo khoanh vùng trên ảnh để đổi màu hoặc xóa hàng loạt nét!', 'info');
+            } else {
+                if (btnToggleBoxSelectMode) btnToggleBoxSelectMode.classList.remove('btn-box-select-active');
+                if (boxSelectBtnText) boxSelectBtnText.textContent = 'Quét Vùng';
+                if (vectorComparisonStage) vectorComparisonStage.classList.remove('box-select-mode-active');
+                if (vectorSingleStage) vectorSingleStage.classList.remove('box-select-mode-active');
+                if (svgBoxSelectMarquee) svgBoxSelectMarquee.classList.add('hidden');
+            }
+        }
+
+        if (btnToggleBoxSelectMode) {
+            btnToggleBoxSelectMode.addEventListener('click', () => {
+                setBoxSelectMode(!isBoxSelectMode);
+                if (!isBoxSelectMode) {
+                    showToast('Đã tắt Quét Vùng. Trở về chế độ chọn từng nét.', 'info');
+                }
+            });
+        }
+
+        // Marquee Box-Select Mouse Handlers
+        function initBoxSelectOnStage(stageEl, getSvgContainer) {
+            if (!stageEl || stageEl._hasBoxSelectHandler) return;
+            stageEl._hasBoxSelectHandler = true;
+
+            if (svgBoxSelectMarquee && svgBoxSelectMarquee.parentElement !== document.body) {
+                document.body.appendChild(svgBoxSelectMarquee);
+            }
+
+            let isMarqueeDragging = false;
+            let startX = 0;
+            let startY = 0;
+
+            stageEl.addEventListener('mousedown', (e) => {
+                if (!isBoxSelectMode || e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                isMarqueeDragging = true;
+                startX = e.clientX;
+                startY = e.clientY;
+                hideDirectColorPopover();
+
+                if (svgBoxSelectMarquee) {
+                    svgBoxSelectMarquee.style.left = `${startX}px`;
+                    svgBoxSelectMarquee.style.top = `${startY}px`;
+                    svgBoxSelectMarquee.style.width = '0px';
+                    svgBoxSelectMarquee.style.height = '0px';
+                    svgBoxSelectMarquee.classList.remove('hidden');
+                }
+            }, true);
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isMarqueeDragging || !svgBoxSelectMarquee) return;
+                const x = Math.min(startX, e.clientX);
+                const y = Math.min(startY, e.clientY);
+                const w = Math.abs(e.clientX - startX);
+                const h = Math.abs(e.clientY - startY);
+                svgBoxSelectMarquee.style.left = `${x}px`;
+                svgBoxSelectMarquee.style.top = `${y}px`;
+                svgBoxSelectMarquee.style.width = `${w}px`;
+                svgBoxSelectMarquee.style.height = `${h}px`;
+            });
+
+            window.addEventListener('mouseup', (e) => {
+                if (!isMarqueeDragging) return;
+                isMarqueeDragging = false;
+                if (svgBoxSelectMarquee) svgBoxSelectMarquee.classList.add('hidden');
+
+                const selLeft = Math.min(startX, e.clientX);
+                const selTop = Math.min(startY, e.clientY);
+                const selRight = Math.max(startX, e.clientX);
+                const selBottom = Math.max(startY, e.clientY);
+                const selW = selRight - selLeft;
+                const selH = selBottom - selTop;
+
+                if (selW < 6 && selH < 6) return;
+
+                justFinishedBoxSelect = true;
+                setTimeout(() => { justFinishedBoxSelect = false; }, 60);
+
+                const container = getSvgContainer();
+                const svgEl = container ? container.querySelector('svg') : null;
+                if (!svgEl) return;
+
+                const selArea = selW * selH;
+                const candidates = svgEl.querySelectorAll('path, circle, polygon, rect, line, polyline, ellipse');
+                const matched = [];
+                candidates.forEach((el) => {
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 && r.height <= 0) return;
+
+                    const overlapW = Math.max(0, Math.min(r.right, selRight) - Math.max(r.left, selLeft));
+                    const overlapH = Math.max(0, Math.min(r.bottom, selBottom) - Math.max(r.top, selTop));
+                    if (overlapW <= 0 || overlapH <= 0) return;
+
+                    const elArea = Math.max(1, r.width * r.height);
+                    const overlapArea = overlapW * overlapH;
+                    const cx = (r.left + r.right) / 2;
+                    const cy = (r.top + r.bottom) / 2;
+                    const centerInside = (cx >= selLeft && cx <= selRight && cy >= selTop && cy <= selBottom);
+                    const mostlyInside = (overlapArea / elArea) >= 0.45;
+
+                    // Select only elements that are mostly inside the marquee, or whose center is inside and aren't giant outer layers
+                    if (mostlyInside || (centerInside && elArea <= selArea * 4)) {
+                        matched.push(el);
+                    }
+                });
+
+                if (matched.length === 0) {
+                    showToast('Không tìm thấy nét vector nào trong vùng vừa quét.', 'warning');
+                    return;
+                }
+
+                activeBoxSelectedPaths = matched;
+                matched.forEach(el => el.classList.add('vector-path-active-target'));
+
+                const firstEl = matched[0];
+                const rawFill = (firstEl.getAttribute('fill') || firstEl.style.fill || '').trim();
+                const rawStroke = (firstEl.getAttribute('stroke') || firstEl.style.stroke || '').trim();
+                const isNoneFill = !rawFill || rawFill === 'none' || rawFill === 'transparent';
+                const detectedMode = isNoneFill ? 'stroke' : (rawStroke && rawStroke !== 'none' ? 'both' : 'fill');
+                setPopoverTargetMode(detectedMode);
+
+                const sampleColor = normalizeAnyColorToHex(detectedMode === 'stroke' ? rawStroke : rawFill) || '#FACC15';
+                if (popoverRegionTitle) {
+                    popoverRegionTitle.innerHTML = `<i class="fa-solid fa-object-group text-cyan"></i> Đã chọn: <strong>${matched.length} nét</strong>`;
+                }
+                if (popoverNativeColor) popoverNativeColor.value = sampleColor;
+                if (popoverHexCode) popoverHexCode.textContent = sampleColor;
+                if (popoverHexInput) popoverHexInput.value = sampleColor;
+                if (btnPopoverDeletePath) {
+                    btnPopoverDeletePath.innerHTML = `<i class="fa-solid fa-trash-can"></i> Xóa ${matched.length} Nét (Del)`;
+                }
+
+                if (svgDirectColorPopover && vectorResultWrapper) {
+                    const wrapperRect = vectorResultWrapper.getBoundingClientRect();
+                    let popX = selRight - wrapperRect.left + 12;
+                    let popY = selTop - wrapperRect.top;
+
+                    const popWidth = 270;
+                    const popHeight = 240;
+                    if (popX + popWidth > wrapperRect.width) {
+                        popX = Math.max(10, selLeft - wrapperRect.left - popWidth - 12);
+                    }
+                    if (popY + popHeight > wrapperRect.height) {
+                        popY = Math.max(10, wrapperRect.height - popHeight - 15);
+                    }
+                    if (popY < 10) popY = 10;
+
+                    svgDirectColorPopover.style.left = `${popX}px`;
+                    svgDirectColorPopover.style.top = `${popY}px`;
+                    svgDirectColorPopover.classList.remove('hidden');
+                }
+            });
+        }
+
+        initBoxSelectOnStage(vectorComparisonStage, () => vectorSvgContainer);
+        initBoxSelectOnStage(vectorSingleStage, () => vectorSingleSvgContainer);
+
         if (btnToggleEraserMode) {
             btnToggleEraserMode.addEventListener('click', () => {
                 isEraserMode = !isEraserMode;
                 if (isEraserMode) {
+                    if (isBoxSelectMode) setBoxSelectMode(false);
                     btnToggleEraserMode.classList.add('btn-eraser-active');
                     if (eraserBtnText) eraserBtnText.textContent = 'Đang Bật Tẩy (Click xóa)';
                     if (vectorComparisonStage) vectorComparisonStage.classList.add('eraser-mode-active');
@@ -9933,12 +10187,16 @@ document.addEventListener('DOMContentLoaded', () => {
         // Global Keydown Listener for Delete / Backspace and Ctrl+Z
         window.addEventListener('keydown', (e) => {
             // Delete / Backspace
-            if (activeSelectedPath && (e.key === 'Delete' || e.key === 'Backspace')) {
+            if ((activeBoxSelectedPaths.length > 0 || activeSelectedPath) && (e.key === 'Delete' || e.key === 'Backspace')) {
                 const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
                 if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
                 e.preventDefault();
-                deleteTargetElement(activeSelectedPath);
+                if (activeBoxSelectedPaths.length > 0) {
+                    deleteBoxSelectedElements();
+                } else {
+                    deleteTargetElement(activeSelectedPath);
+                }
             }
 
             // Ctrl+Z Undo
@@ -9990,6 +10248,7 @@ document.addEventListener('DOMContentLoaded', () => {
             container._hasDirectOnImageHandler = true;
 
             container.addEventListener('click', (e) => {
+                if (isBoxSelectMode || justFinishedBoxSelect) return;
                 const target = e.target.closest('path') || e.target.closest('circle') || e.target.closest('polygon') || e.target.closest('rect');
                 if (!target) return;
 
@@ -10088,6 +10347,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Close popover when clicking outside
         document.addEventListener('click', (e) => {
+            if (justFinishedBoxSelect) return;
             if (svgDirectColorPopover && !svgDirectColorPopover.classList.contains('hidden')) {
                 if (!svgDirectColorPopover.contains(e.target) && !e.target.closest('path, circle, polygon, rect, line, polyline')) {
                     hideDirectColorPopover();
@@ -11183,6 +11443,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             vectorComparisonStage.onmousedown = (e) => {
+                if (isBoxSelectMode) return;
                 isDragging = true;
                 updateSlider(e.clientX);
             };
@@ -11292,6 +11553,305 @@ document.addEventListener('DOMContentLoaded', () => {
     initSvgStudio();
 
     initCoordinateInspector();
+
+    // ==========================================
+    // UNIFIED DATA WAREHOUSE CLIENT LOGIC
+    // ==========================================
+    function initDataWarehouse() {
+        const whSearchInput = document.getElementById('whSearchInput');
+        const whFilterRole = document.getElementById('whFilterRole');
+        const whFilterExt = document.getElementById('whFilterExt');
+        const whFilterModule = document.getElementById('whFilterModule');
+        const whSortBy = document.getElementById('whSortBy');
+        const btnWhFavOnly = document.getElementById('btnWhFavOnly');
+        const btnWhSync = document.getElementById('btnWhSync');
+        const whAssetsGrid = document.getElementById('whAssetsGrid');
+        const whEmptyState = document.getElementById('whEmptyState');
+        const btnWhPrevPage = document.getElementById('btnWhPrevPage');
+        const btnWhNextPage = document.getElementById('btnWhNextPage');
+        const whPageInfo = document.getElementById('whPageInfo');
+
+        const whDetailModal = document.getElementById('whDetailModal');
+        const btnCloseWhModal = document.getElementById('btnCloseWhModal');
+        const whModalTitle = document.getElementById('whModalTitle');
+        const whModalSub = document.getElementById('whModalSub');
+        const whModalPreviewImg = document.getElementById('whModalPreviewImg');
+        const whMetaRole = document.getElementById('whMetaRole');
+        const whMetaDim = document.getElementById('whMetaDim');
+        const whMetaSize = document.getElementById('whMetaSize');
+        const whMetaIngestCount = document.getElementById('whMetaIngestCount');
+        const whMetaCreated = document.getElementById('whMetaCreated');
+        const whMetaTagsInput = document.getElementById('whMetaTagsInput');
+        const whMetaNotesInput = document.getElementById('whMetaNotesInput');
+        const btnWhSaveMeta = document.getElementById('btnWhSaveMeta');
+        const btnWhModalDownload = document.getElementById('btnWhModalDownload');
+        const btnWhModalDelete = document.getElementById('btnWhModalDelete');
+        const whLineageList = document.getElementById('whLineageList');
+
+        let whPageOffset = 0;
+        const whPageLimit = 24;
+        let whFavOnly = false;
+        let currentModalAssetId = null;
+        let searchTimer = null;
+
+        async function loadStats() {
+            try {
+                const resp = await fetch('/api/warehouse/stats');
+                const res = await resp.json();
+                if (res.status !== 'success') return;
+                const s = res.data;
+                const elTotal = document.getElementById('whKpiTotalAssets');
+                const elSplit = document.getElementById('whKpiSplit');
+                const elStor = document.getElementById('whKpiStorageMb');
+                const elIng = document.getElementById('whKpiIngests');
+                const elDedup = document.getElementById('whKpiDedupMb');
+                const elJobs = document.getElementById('whKpiJobs');
+                const elAvg = document.getElementById('whKpiAvgDur');
+
+                if (elTotal) elTotal.textContent = (s.total_assets || 0).toLocaleString();
+                if (elSplit) elSplit.textContent = `${s.total_uploads || 0} Upload · ${s.total_outputs || 0} Output`;
+                if (elStor) elStor.textContent = `${s.total_storage_mb || 0} MB`;
+                if (elIng) elIng.textContent = `${s.total_ingests || 0} lượt nạp`;
+                if (elDedup) elDedup.textContent = `${s.dedup_saved_mb || 0} MB`;
+                if (elJobs) elJobs.textContent = (s.total_jobs || 0).toLocaleString();
+                if (elAvg) elAvg.textContent = `TB: ${s.avg_duration_sec || 0}s / job`;
+            } catch (e) {
+                console.warn('Warehouse stats error:', e);
+            }
+        }
+
+        async function loadAssets() {
+            if (!whAssetsGrid) return;
+            const params = new URLSearchParams({
+                q: whSearchInput ? whSearchInput.value.trim() : '',
+                role: whFilterRole ? whFilterRole.value : '',
+                file_ext: whFilterExt ? whFilterExt.value : '',
+                module_key: whFilterModule ? whFilterModule.value : '',
+                sort_by: whSortBy ? whSortBy.value : 'newest',
+                favorite: whFavOnly ? 'true' : 'false',
+                limit: String(whPageLimit),
+                offset: String(whPageOffset)
+            });
+
+            try {
+                const resp = await fetch(`/api/warehouse/assets?${params.toString()}`);
+                const res = await resp.json();
+                if (res.status !== 'success') return;
+                const { total, items } = res.data;
+
+                whAssetsGrid.innerHTML = '';
+                if (!items || items.length === 0) {
+                    if (whEmptyState) whEmptyState.classList.remove('hidden');
+                } else {
+                    if (whEmptyState) whEmptyState.classList.add('hidden');
+                    items.forEach((item) => {
+                        const card = document.createElement('div');
+                        card.className = 'wh-asset-card';
+                        const thumbUrl = item.thumbnail_url || item.url_path;
+                        const roleCls = item.asset_role === 'upload' ? 'wh-role-upload' : 'wh-role-output';
+                        const roleLbl = item.asset_role === 'upload' ? 'UPLOAD' : 'OUTPUT';
+                        const dimTxt = (item.width && item.height) ? `${item.width}×${item.height}` : 'N/A';
+                        const favIcon = item.is_favorite ? 'fa-solid fa-star text-amber' : 'fa-regular fa-star';
+
+                        card.innerHTML = `
+                            <div class="wh-card-thumb bg-checkerboard">
+                                <img src="${thumbUrl}" alt="${item.original_filename}" loading="lazy">
+                                <span class="wh-role-badge ${roleCls}">${roleLbl}</span>
+                                <span class="wh-ext-badge">${(item.file_ext || '').toUpperCase().replace('.', '')}</span>
+                            </div>
+                            <div class="wh-card-body">
+                                <div class="wh-card-name" title="${item.original_filename}">${item.original_filename}</div>
+                                <div class="wh-card-meta">
+                                    <span>${dimTxt} · ${item.file_size_kb} KB</span>
+                                    <span>${item.ingest_count > 1 ? `×${item.ingest_count}` : (item.source_module || '')}</span>
+                                </div>
+                                <div class="wh-card-actions">
+                                    <button type="button" class="btn-tool-outline btn-tool-sm btn-wh-fav" title="Yêu thích">
+                                        <i class="${favIcon}"></i>
+                                    </button>
+                                    <button type="button" class="btn-tool-outline btn-tool-sm btn-wh-lineage" title="Chi tiết & Truy vết nguồn gốc">
+                                        <i class="fa-solid fa-diagram-project text-cyan"></i> Truy vết
+                                    </button>
+                                    <a href="${item.url_path}" download="${item.original_filename}" class="btn-tool-outline btn-tool-sm" title="Tải về">
+                                        <i class="fa-solid fa-download"></i>
+                                    </a>
+                                </div>
+                            </div>
+                        `;
+
+                        card.querySelector('.wh-card-thumb').addEventListener('click', () => openAssetModal(item.asset_id));
+                        card.querySelector('.btn-wh-lineage').addEventListener('click', () => openAssetModal(item.asset_id));
+                        card.querySelector('.btn-wh-fav').addEventListener('click', async () => {
+                            const newFav = !item.is_favorite;
+                            await fetch(`/api/warehouse/assets/${item.asset_id}/meta`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ is_favorite: newFav })
+                            });
+                            loadAssets();
+                            loadStats();
+                        });
+
+                        whAssetsGrid.appendChild(card);
+                    });
+                }
+
+                const curPage = Math.floor(whPageOffset / whPageLimit) + 1;
+                const totalPages = Math.max(1, Math.ceil(total / whPageLimit));
+                if (whPageInfo) whPageInfo.textContent = `Trang ${curPage} / ${totalPages} (${total} mục)`;
+                if (btnWhPrevPage) btnWhPrevPage.disabled = whPageOffset <= 0;
+                if (btnWhNextPage) btnWhNextPage.disabled = (whPageOffset + whPageLimit) >= total;
+            } catch (e) {
+                console.warn('Warehouse query error:', e);
+            }
+        }
+
+        async function openAssetModal(assetId) {
+            try {
+                const resp = await fetch(`/api/warehouse/assets/${assetId}`);
+                const res = await resp.json();
+                if (res.status !== 'success') return;
+                const { asset, downstream_jobs, upstream_jobs } = res.data;
+                currentModalAssetId = asset.asset_id;
+
+                if (whModalTitle) whModalTitle.innerHTML = `<i class="fa-solid fa-diagram-project text-cyan"></i> ${asset.original_filename}`;
+                if (whModalSub) whModalSub.textContent = `ID: ${asset.asset_id} · SHA-256: ${asset.sha256}`;
+                if (whModalPreviewImg) whModalPreviewImg.src = asset.url_path || asset.thumbnail_url;
+                if (whMetaRole) whMetaRole.textContent = asset.asset_role === 'upload' ? 'Ảnh Tải Lên (Upload)' : 'Kết Quả Xử Lý (Output)';
+                if (whMetaDim) whMetaDim.textContent = (asset.width && asset.height) ? `${asset.width} × ${asset.height} (${asset.aspect_ratio || ''})` : 'N/A';
+                if (whMetaSize) whMetaSize.textContent = `${asset.file_size_kb} KB`;
+                if (whMetaIngestCount) whMetaIngestCount.textContent = `${asset.ingest_count} lần`;
+                if (whMetaCreated) whMetaCreated.textContent = asset.created_at;
+                if (whMetaTagsInput) whMetaTagsInput.value = asset.tags || '';
+                if (whMetaNotesInput) whMetaNotesInput.value = asset.notes || '';
+                if (btnWhModalDownload) {
+                    btnWhModalDownload.href = asset.url_path;
+                    btnWhModalDownload.setAttribute('download', asset.original_filename);
+                }
+
+                if (whLineageList) {
+                    const parts = [];
+                    (upstream_jobs || []).forEach((j) => {
+                        parts.push(`
+                            <div class="wh-lineage-item">
+                                <div><span class="badge-mini">NGUỒN GỐC</span> <strong>${j.in_filename || 'Input'}</strong> → <em>${j.module_name || j.module_key}</em> (${j.preset_or_model || 'default'})</div>
+                                <span style="color:#94a3b8">${j.duration_sec}s · ${j.created_at}</span>
+                            </div>
+                        `);
+                    });
+                    (downstream_jobs || []).forEach((j) => {
+                        parts.push(`
+                            <div class="wh-lineage-item">
+                                <div><span class="badge-mini" style="background:rgba(16,185,129,0.2);color:#34d399;">ĐẦU RA</span> <em>${j.module_name || j.module_key}</em> (${j.preset_or_model || 'default'}) → <strong>${j.out_filename || 'Output'}</strong></div>
+                                <a href="${j.out_url || '#'}" target="_blank" style="color:#38bdf8;font-size:11px;">Mở kết quả</a>
+                            </div>
+                        `);
+                    });
+                    whLineageList.innerHTML = parts.length > 0
+                        ? parts.join('')
+                        : '<div style="font-size:12px;color:#94a3b8;">Chưa có liên kết job xử lý (dữ liệu được đồng bộ từ thư mục).</div>';
+                }
+
+                if (whDetailModal) whDetailModal.classList.remove('hidden');
+            } catch (e) {
+                showToast('Không thể tải chi tiết tài nguyên!', 'error');
+            }
+        }
+
+        if (btnCloseWhModal && whDetailModal) {
+            btnCloseWhModal.addEventListener('click', () => whDetailModal.classList.add('hidden'));
+        }
+
+        if (btnWhSaveMeta) {
+            btnWhSaveMeta.addEventListener('click', async () => {
+                if (!currentModalAssetId) return;
+                const resp = await fetch(`/api/warehouse/assets/${currentModalAssetId}/meta`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        tags: whMetaTagsInput ? whMetaTagsInput.value : '',
+                        notes: whMetaNotesInput ? whMetaNotesInput.value : ''
+                    })
+                });
+                const res = await resp.json();
+                if (res.status === 'success') {
+                    showToast('Đã lưu Tags & Ghi chú vào Kho Dữ Liệu!', 'success');
+                    loadAssets();
+                }
+            });
+        }
+
+        if (btnWhModalDelete) {
+            btnWhModalDelete.addEventListener('click', async () => {
+                if (!currentModalAssetId) return;
+                const resp = await fetch(`/api/warehouse/assets/${currentModalAssetId}`, { method: 'DELETE' });
+                const res = await resp.json();
+                if (res.status === 'success') {
+                    if (whDetailModal) whDetailModal.classList.add('hidden');
+                    showToast('Đã xóa bản ghi khỏi Kho Dữ Liệu!', 'info');
+                    loadAssets();
+                    loadStats();
+                }
+            });
+        }
+
+        if (btnWhSync) {
+            btnWhSync.addEventListener('click', async () => {
+                btnWhSync.disabled = true;
+                showToast('Đang quét ETL toàn bộ thư mục uploads/ và outputs/...', 'info');
+                try {
+                    const resp = await fetch('/api/warehouse/sync', { method: 'POST' });
+                    const res = await resp.json();
+                    if (res.status === 'success') {
+                        const s = res.sync;
+                        showToast(`Đồng bộ xong ${s.scanned} tệp: thêm mới ${s.newly_ingested}, chống trùng ${s.deduped_existing} (${s.duration_sec}s)!`, 'success');
+                        whPageOffset = 0;
+                        loadStats();
+                        loadAssets();
+                    }
+                } finally {
+                    btnWhSync.disabled = false;
+                }
+            });
+        }
+
+        [whFilterRole, whFilterExt, whFilterModule, whSortBy].forEach((el) => {
+            if (el) el.addEventListener('change', () => { whPageOffset = 0; loadAssets(); });
+        });
+        if (whSearchInput) {
+            whSearchInput.addEventListener('input', () => {
+                clearTimeout(searchTimer);
+                searchTimer = setTimeout(() => { whPageOffset = 0; loadAssets(); }, 250);
+            });
+        }
+        if (btnWhFavOnly) {
+            btnWhFavOnly.addEventListener('click', () => {
+                whFavOnly = !whFavOnly;
+                btnWhFavOnly.classList.toggle('btn-box-select-active', whFavOnly);
+                whPageOffset = 0;
+                loadAssets();
+            });
+        }
+        if (btnWhPrevPage) {
+            btnWhPrevPage.addEventListener('click', () => {
+                whPageOffset = Math.max(0, whPageOffset - whPageLimit);
+                loadAssets();
+            });
+        }
+        if (btnWhNextPage) {
+            btnWhNextPage.addEventListener('click', () => {
+                whPageOffset += whPageLimit;
+                loadAssets();
+            });
+        }
+
+        window.refreshDataWarehouse = () => {
+            loadStats();
+            loadAssets();
+        };
+    }
+
+    initDataWarehouse();
 });
 
 

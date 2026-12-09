@@ -40,6 +40,7 @@ from format_converter import FormatConverter
 from svg_processor import svg_processor
 from visual_search import visual_search_engine
 import prompt_vault
+import data_warehouse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, 'uploads')
@@ -400,6 +401,16 @@ def api_convert_aspect():
         if len(session_history) > 20:
             session_history.pop()
 
+        data_warehouse.record_pipeline_event(
+            module_key='enhance',
+            input_path=input_path,
+            output_path=output_path,
+            original_filename=orig_filename,
+            preset_or_model=model_type,
+            params={'scale': outscale, 'face_enhance': face_enhance},
+            duration_sec=stats.get('time_taken', 0.0) if isinstance(stats, dict) else 0.0
+        )
+
         return jsonify({'status': 'success', 'data': result_data})
 
     except Exception as e:
@@ -541,6 +552,16 @@ def api_enhance():
         if len(session_history) > 20:
             session_history.pop()
 
+        data_warehouse.record_pipeline_event(
+            module_key='enhance',
+            input_path=input_path,
+            output_path=output_path,
+            original_filename=orig_filename,
+            preset_or_model=model_type,
+            params={'scale': outscale, 'face_enhance': face_enhance},
+            duration_sec=stats.get('time_taken', 0.0) if isinstance(stats, dict) else 0.0
+        )
+
         return jsonify({
             'status': 'success',
             'data': result_data
@@ -614,6 +635,16 @@ def api_remove_background():
             )
             total_time = round(time.time() - t0, 2)
             stats['total_request_time'] = total_time
+
+            data_warehouse.record_pipeline_event(
+                module_key='rmbg',
+                input_path=input_path,
+                output_path=output_path,
+                original_filename=orig_filename,
+                preset_or_model=model_name,
+                params={'clean_mode': clean_mode, 'bg_color': bg_color},
+                duration_sec=total_time
+            )
 
             orig_size_bytes = os.path.getsize(input_path)
             res_size_bytes = os.path.getsize(output_path)
@@ -2526,6 +2557,16 @@ def api_svg_vectorize():
                 enable_ai_line_boost=enable_ai_line_boost
             )
 
+            data_warehouse.record_pipeline_event(
+                module_key='svg_vectorize',
+                input_path=input_path,
+                output_path=output_path,
+                original_filename=orig_filename,
+                preset_or_model=preset,
+                params={'max_dimension': max_dimension, 'ai_line_boost': enable_ai_line_boost},
+                duration_sec=stats.get('duration_sec', 0.0)
+            )
+
             with open(output_path, 'r', encoding='utf-8', errors='replace') as sf:
                 svg_content = sf.read()
 
@@ -2583,6 +2624,16 @@ def api_svg_vectorize():
                         custom_params=custom_params if custom_params else None,
                         max_dimension=max_dimension,
                         enable_ai_line_boost=enable_ai_line_boost
+                    )
+
+                    data_warehouse.record_pipeline_event(
+                        module_key='svg_vectorize',
+                        input_path=input_path,
+                        output_path=output_path,
+                        original_filename=orig_filename,
+                        preset_or_model=preset,
+                        params={'batch': True, 'max_dimension': max_dimension},
+                        duration_sec=stats.get('duration_sec', 0.0)
                     )
 
                     with open(output_path, 'r', encoding='utf-8', errors='replace') as sf:
@@ -2956,6 +3007,106 @@ def api_svg_zip_batch():
             'download_url': f"/api/download/{zip_filename}?name={zip_filename}",
             'count': len(items)
         })
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+# ==============================================================================
+# DATA WAREHOUSE ROUTES (Unified Upload/Output Catalog, Lineage & Analytics)
+# ==============================================================================
+
+@app.route('/api/warehouse/stats', methods=['GET'])
+def api_warehouse_stats():
+    try:
+        stats = data_warehouse.get_warehouse_stats()
+        return jsonify({'status': 'success', 'data': stats})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/assets', methods=['GET'])
+def api_warehouse_assets():
+    try:
+        q = request.args.get('q', '')
+        role = request.args.get('role', '')
+        module_key = request.args.get('module_key', '')
+        file_ext = request.args.get('file_ext', '')
+        favorite_only = request.args.get('favorite', 'false').lower() == 'true'
+        archived = request.args.get('archived', 'false').lower() == 'true'
+        sort_by = request.args.get('sort_by', 'newest')
+        limit = min(100, max(1, int(request.args.get('limit', 40))))
+        offset = max(0, int(request.args.get('offset', 0)))
+
+        res = data_warehouse.query_assets(
+            q=q, role=role, module_key=module_key, file_ext=file_ext,
+            favorite_only=favorite_only, archived=archived,
+            sort_by=sort_by, limit=limit, offset=offset
+        )
+        return jsonify({'status': 'success', 'data': res})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/assets/<asset_id>', methods=['GET'])
+def api_warehouse_asset_detail(asset_id):
+    try:
+        lineage = data_warehouse.get_asset_lineage(asset_id)
+        if not lineage:
+            return jsonify({'status': 'error', 'message': 'Không tìm thấy tài nguyên trong kho'}), 404
+        return jsonify({'status': 'success', 'data': lineage})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/assets/<asset_id>/meta', methods=['POST'])
+def api_warehouse_asset_meta(asset_id):
+    try:
+        body = request.get_json(silent=True) or {}
+        ok = data_warehouse.update_asset_meta(
+            asset_id=asset_id,
+            tags=body.get('tags'),
+            notes=body.get('notes'),
+            is_favorite=body.get('is_favorite'),
+            is_archived=body.get('is_archived')
+        )
+        if not ok:
+            return jsonify({'status': 'error', 'message': 'Không cập nhật được metadata'}), 404
+        return jsonify({'status': 'success'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/assets/<asset_id>', methods=['DELETE'])
+def api_warehouse_asset_delete(asset_id):
+    try:
+        ok = data_warehouse.delete_asset(asset_id)
+        if not ok:
+            return jsonify({'status': 'error', 'message': 'Không tìm thấy tài nguyên để xóa'}), 404
+        return jsonify({'status': 'success'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/sync', methods=['POST'])
+def api_warehouse_sync():
+    try:
+        res = data_warehouse.sync_existing_workspace()
+        stats = data_warehouse.get_warehouse_stats()
+        return jsonify({'status': 'success', 'sync': res, 'stats': stats})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@app.route('/api/warehouse/export', methods=['GET'])
+def api_warehouse_export():
+    try:
+        fmt = request.args.get('format', 'json')
+        payload, mime, fname = data_warehouse.export_catalog(fmt)
+        return Response(
+            payload,
+            mimetype=mime,
+            headers={'Content-Disposition': f'attachment; filename="{fname}"'}
+        )
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
