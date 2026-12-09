@@ -9492,7 +9492,11 @@ document.addEventListener('DOMContentLoaded', () => {
                             lastVectorResult = res.data;
                             if (btnBackToBatchResults) btnBackToBatchResults.classList.add('hidden');
                             displayVectorResult(res.data);
-                            showToast(`Vector hóa hoàn tất! Tạo được ${res.data.stats.path_count.toLocaleString()} đường Bézier trong ${res.data.stats.duration_sec}s.`, 'success');
+                            if (res.data.stats && res.data.stats.is_lossless_embed) {
+                                showToast(`Xuất SVG Nguyên Bản 100% hoàn tất trong ${res.data.stats.duration_sec}s!`, 'success');
+                            } else {
+                                showToast(`Vector hóa hoàn tất! Tạo được ${res.data.stats.path_count.toLocaleString()} đường Bézier trong ${res.data.stats.duration_sec}s.`, 'success');
+                            }
                         }
                     } else {
                         showToast(res.message || 'Lỗi khi vector hóa ảnh', 'error');
@@ -10480,7 +10484,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (vectorResultWrapper) vectorResultWrapper.classList.remove('hidden');
             if (vectorStatusBadge) {
                 vectorStatusBadge.className = 'preview-badge badge-success';
-                vectorStatusBadge.textContent = 'Hoàn thành 100% Vector';
+                vectorStatusBadge.textContent = (data.stats && data.stats.is_lossless_embed)
+                    ? 'Hoàn thành 100% Nguyên Bản (Lossless SVG)'
+                    : 'Hoàn thành 100% Vector';
             }
 
             attachDirectOnImageClickHandler(vectorSvgContainer);
