@@ -19,8 +19,6 @@ Capabilities:
    - SVG XML Error Auto-Fixer.
 """
 
-import base64
-import io
 import logging
 import os
 import re
@@ -114,11 +112,21 @@ class SvgProcessor:
             'path_precision': 5,
             'preprocess': 'soft'
         },
-        'lossless_exact': {
-            'name': 'Nguyên Bản 100% (Lossless SVG)',
-            'desc': 'Giữ y hệt 100% ảnh gốc (màu sắc, gradient, hiệu ứng phát sáng, alpha) bằng nhúng PNG không mất dữ liệu chuẩn SVG.',
-            'mode': 'lossless_embed',
-            'preprocess': 'none'
+        'ultra_vector': {
+            'name': 'Vector Chuẩn Siêu Nét (True Vector HD)',
+            'desc': '100% đường cong Bézier chuẩn (<path>), phóng đại nét 2x + tăng nét cạnh & lọc viền alpha giữ nguyên màu sắc sắc sảo.',
+            'colormode': 'color',
+            'hierarchical': 'stacked',
+            'mode': 'spline',
+            'filter_speckle': 2,
+            'color_precision': 8,
+            'layer_difference': 4,
+            'corner_threshold': 25,
+            'length_threshold': 1.2,
+            'max_iterations': 15,
+            'splice_threshold': 25,
+            'path_precision': 2,
+            'preprocess': 'crisp_sharpen'
         }
     }
 
@@ -198,58 +206,114 @@ class SvgProcessor:
     # 1. LOCAL AI RASTER-TO-SVG VECTORIZATION
     # =========================================================================
 
-    def _vectorize_lossless_embed(
+    def _vectorize_ultra_hd(
         self,
         input_path: str,
         output_svg_path: str,
-        max_dimension: int = 1920
+        max_dimension: int = 1920,
+        enable_ai_line_boost: bool = True
     ) -> Dict[str, Any]:
         """
-        Wraps the original image losslessly inside a standard responsive SVG <image> element,
-        preserving 100% of original pixels, gradients, glows, and alpha transparency.
+        High-precision true Bézier <path> vectorization:
+        - Upscales small/medium images (2x, up to max_dimension) for smooth, non-jagged curves.
+        - Cleans semi-transparent alpha fringes to prevent muddy/black border artifacts.
+        - Preserves original colors and sharp lines without heavy bilateral blurring.
         """
+        assert vtracer is not None
+        t0 = time.time()
         t0 = time.time()
         orig_size_bytes = os.path.getsize(input_path)
 
-        with Image.open(input_path) as pil_img:
-            orig_w, orig_h = pil_img.size
-            has_alpha = pil_img.mode in ('RGBA', 'LA') or (pil_img.mode == 'P' and 'transparency' in pil_img.info)
-            is_png = (pil_img.format or '').upper() == 'PNG'
+        pil_img = Image.open(input_path)
+        orig_w, orig_h = pil_img.size
+        has_alpha = pil_img.mode in ('RGBA', 'LA') or (pil_img.mode == 'P' and 'transparency' in pil_img.info)
 
-            need_resize = max(orig_w, orig_h) > max_dimension
-            if need_resize:
-                scale = max_dimension / float(max(orig_w, orig_h))
-                new_w = max(16, round(orig_w * scale))
-                new_h = max(16, round(orig_h * scale))
-                resized = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                resized.save(buf, format='PNG', optimize=True)
-                png_bytes = buf.getvalue()
-            elif is_png:
-                new_w, new_h = orig_w, orig_h
-                with open(input_path, 'rb') as f:
-                    png_bytes = f.read()
-            else:
-                new_w, new_h = orig_w, orig_h
-                buf = io.BytesIO()
-                converted = pil_img.convert('RGBA') if has_alpha else pil_img.convert('RGB')
-                converted.save(buf, format='PNG', optimize=True)
-                png_bytes = buf.getvalue()
+        # Target 2x upscale for images < 1200px (capped at max_dimension) for crisp Bézier fitting
+        max_side = max(orig_w, orig_h)
+        if max_side > max_dimension:
+            scale = max_dimension / float(max_side)
+        elif max_side < 1200:
+            scale = min(2.0, max_dimension / float(max_side))
+        else:
+            scale = 1.0
 
-        b64_png = base64.b64encode(png_bytes).decode('ascii')
-        data_uri = f"data:image/png;base64,{b64_png}"
-
-        svg_content = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            f'<svg xmlns="http://www.w3.org/2000/svg" '
-            f'viewBox="0 0 {new_w} {new_h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">\n'
-            f'  <image width="{new_w}" height="{new_h}" href="{data_uri}" preserveAspectRatio="xMidYMid meet" />\n'
-            '</svg>\n'
-        )
+        new_w = max(16, round(orig_w * scale))
+        new_h = max(16, round(orig_h * scale))
 
         os.makedirs(os.path.dirname(os.path.abspath(output_svg_path)), exist_ok=True)
-        with open(output_svg_path, 'w', encoding='utf-8') as f:
-            f.write(svg_content)
+        temp_prep_path = output_svg_path + ".temp_ultra.png"
+
+        try:
+            if has_alpha:
+                rgba_np = np.array(pil_img.convert('RGBA'))
+                rgb = rgba_np[:, :, :3].copy()
+                alpha = rgba_np[:, :, 3]
+
+                # Dilate edge RGB into fully transparent pixels so Lanczos never bleeds dark/white fringe
+                if np.any(alpha == 0):
+                    kernel = np.ones((3, 3), np.uint8)
+                    dilated = rgb.copy()
+                    cur_mask = (alpha > 0).astype(np.uint8)
+                    for _ in range(4):
+                        dil_rgb = cv2.dilate(dilated, kernel, iterations=1)
+                        dil_m = cv2.dilate(cur_mask, kernel, iterations=1)
+                        fill = (cur_mask == 0) & (dil_m > 0)
+                        dilated[fill] = dil_rgb[fill]
+                        cur_mask = dil_m
+                    rgb = dilated
+
+                if (new_w, new_h) != (orig_w, orig_h):
+                    rgb = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+                    alpha = cv2.resize(alpha, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+
+                if enable_ai_line_boost:
+                    # Crisp Unsharp Mask on RGB (no bilateral blur)
+                    gaussian = cv2.GaussianBlur(rgb, (0, 0), 1.2)
+                    rgb = cv2.addWeighted(rgb, 1.55, gaussian, -0.55, 0)
+
+                alpha_clean = np.where(alpha >= 128, 255, 0).astype(np.uint8)
+                Image.fromarray(np.dstack([rgb, alpha_clean])).save(temp_prep_path, 'PNG')
+            else:
+                rgb_np = np.array(pil_img.convert('RGB'))
+                if (new_w, new_h) != (orig_w, orig_h):
+                    rgb_np = cv2.resize(rgb_np, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+                if enable_ai_line_boost:
+                    gaussian = cv2.GaussianBlur(rgb_np, (0, 0), 1.2)
+                    rgb_np = cv2.addWeighted(rgb_np, 1.55, gaussian, -0.55, 0)
+                Image.fromarray(rgb_np).save(temp_prep_path, 'PNG')
+
+            cfg = self.PRESETS['ultra_vector']
+            vtracer.convert_image_to_svg_py(
+                temp_prep_path,
+                output_svg_path,
+                colormode='color',
+                hierarchical='stacked',
+                mode='spline',
+                filter_speckle=int(cfg['filter_speckle']),
+                color_precision=int(cfg['color_precision']),
+                layer_difference=int(cfg['layer_difference']),
+                corner_threshold=int(cfg['corner_threshold']),
+                length_threshold=float(cfg['length_threshold']),
+                max_iterations=int(cfg['max_iterations']),
+                splice_threshold=int(cfg['splice_threshold']),
+                path_precision=int(cfg['path_precision'])
+            )
+        finally:
+            if os.path.exists(temp_prep_path):
+                try:
+                    os.remove(temp_prep_path)
+                except Exception:
+                    pass
+
+        if os.path.exists(output_svg_path):
+            try:
+                with open(output_svg_path, 'r', encoding='utf-8') as f:
+                    raw_svg = f.read()
+                fixed_svg = self.ensure_svg_viewbox_and_scaling(raw_svg, fallback_w=new_w, fallback_h=new_h)
+                with open(output_svg_path, 'w', encoding='utf-8') as f:
+                    f.write(fixed_svg)
+            except Exception as ex:
+                logger.warning(f"Không thể chèn viewBox vào SVG: {ex}")
 
         svg_stats = self.inspect_svg_file(output_svg_path)
         duration_sec = round(time.time() - t0, 3)
@@ -257,11 +321,10 @@ class SvgProcessor:
         size_diff = svg_size_bytes - orig_size_bytes
         percent_diff = round((size_diff / orig_size_bytes) * 100, 1) if orig_size_bytes > 0 else 0
 
-        cfg = self.PRESETS['lossless_exact']
         return {
             'success': True,
-            'preset': 'lossless_exact',
-            'preset_name': cfg.get('name', 'lossless_exact'),
+            'preset': 'ultra_vector',
+            'preset_name': cfg.get('name', 'ultra_vector'),
             'orig_width': orig_w,
             'orig_height': orig_h,
             'vector_width': new_w,
@@ -273,12 +336,11 @@ class SvgProcessor:
             'svg_size_kb': round(svg_size_bytes / 1024, 1),
             'percent_diff': percent_diff,
             'duration_sec': duration_sec,
-            'path_count': 0,
-            'colors_count': 0,
-            'palette': [],
+            'path_count': svg_stats.get('path_count', 0),
+            'colors_count': len(svg_stats.get('palette', [])),
+            'palette': svg_stats.get('palette', [])[:64],
             'viewBox': svg_stats.get('viewBox', f"0 0 {new_w} {new_h}"),
-            'is_true_vector': False,
-            'is_lossless_embed': True
+            'is_true_vector': True
         }
 
     def vectorize_image(
@@ -294,22 +356,21 @@ class SvgProcessor:
         Converts raster image (PNG, JPG, WEBP, etc.) to high-fidelity SVG vector paths.
         Guarantees true Bézier spline curves and accurate color layers.
         """
-        if preset == 'lossless_exact':
-            if not os.path.exists(input_path):
-                raise FileNotFoundError(f"Không tìm thấy tệp ảnh nguồn: {input_path}")
-            return self._vectorize_lossless_embed(
-                input_path=input_path,
-                output_svg_path=output_svg_path,
-                max_dimension=max_dimension
-            )
-
         if not HAS_VTRACER or vtracer is None:
             raise RuntimeError("Thư viện vtracer chưa được cài đặt. Vui lòng cài đặt vtracer.")
 
-        t0 = time.time()
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"Không tìm thấy tệp ảnh nguồn: {input_path}")
 
+        if preset == 'ultra_vector':
+            return self._vectorize_ultra_hd(
+                input_path=input_path,
+                output_svg_path=output_svg_path,
+                max_dimension=max_dimension,
+                enable_ai_line_boost=enable_ai_line_boost
+            )
+
+        t0 = time.time()
         orig_size_bytes = os.path.getsize(input_path)
 
         # 1. Load Image with Pillow and OpenCV
